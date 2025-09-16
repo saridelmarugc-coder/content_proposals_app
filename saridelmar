@@ -1,0 +1,192 @@
+from flask_sqlalchemy import SQLAlchemy
+
+db = SQLAlchemy()
+
+class PortfolioItem(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.String(150), nullable=False)
+    description = db.Column(db.Text, nullable=False)
+    link = db.Column(db.String(250))  # Link a contenido externo (Instagram, YouTube, etc.)
+
+class Brand(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(150), nullable=False)
+    category = db.Column(db.String(100), nullable=False)  # Ej: viajes, lifestyle, apps, etc.
+    email = db.Column(db.String(150), nullable=False)
+
+class Proposal(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    brand_id = db.Column(db.Integer, db.ForeignKey('brand.id'), nullable=False)
+    portfolio_item_id = db.Column(db.Integer, db.ForeignKey('portfolio_item.id'), nullable=False)
+    message = db.Column(db.Text, nullable=False)
+    status = db.Column(db.String(50), default='Enviado')  # Enviado, Aceptado, Rechazado
+from flask import Flask, render_template, request, redirect, url_for, flash
+from models import db, PortfolioItem, Brand, Proposal
+import os
+
+app = Flask(__name__)
+app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///content_proposals.db'
+app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+app.config['SECRET_KEY'] = 'tu_clave_secreta_aqui'
+
+db.init_app(app)
+
+@app.before_first_request
+def create_tables():
+    db.create_all()
+    # Agregar algunas marcas de ejemplo si no existen
+    if Brand.query.count() == 0:
+        sample_brands = [
+            Brand(name='TravelCo', category='viajes', email='contact@travelco.com'),
+            Brand(name='HotelLux', category='hoteles', email='booking@hotellux.com'),
+            Brand(name='LifeStylePro', category='lifestyle', email='hello@lifestylepro.com'),
+            Brand(name='AppBoost', category='apps', email='support@appboost.com')
+        ]
+        db.session.bulk_save_objects(sample_brands)
+        db.session.commit()
+
+@app.route('/')
+def index():
+    return render_template('index.html')
+
+@app.route('/portfolio')
+def portfolio():
+    items = PortfolioItem.query.all()
+    return render_template('portfolio.html', items=items)
+
+@app.route('/portfolio/add', methods=['GET', 'POST'])
+def add_portfolio():
+    if request.method == 'POST':
+        title = request.form['title']
+        description = request.form['description']
+        link = request.form['link']
+        new_item = PortfolioItem(title=title, description=description, link=link)
+        db.session.add(new_item)
+        db.session.commit()
+        flash('Portafolio agregado correctamente')
+        return redirect(url_for('portfolio'))
+    return render_template('add_portfolio.html')
+
+@app.route('/brands')
+def brands():
+    category = request.args.get('category')
+    if category:
+        brands = Brand.query.filter_by(category=category).all()
+    else:
+        brands = Brand.query.all()
+    categories = db.session.query(Brand.category).distinct()
+    return render_template('brands.html', brands=brands, categories=categories)
+
+@app.route('/proposal/send/<int:brand_id>', methods=['GET', 'POST'])
+def send_proposal(brand_id):
+    brand = Brand.query.get_or_404(brand_id)
+    portfolio_items = PortfolioItem.query.all()
+    if request.method == 'POST':
+        portfolio_item_id = request.form['portfolio_item']
+        message = request.form['message']
+        proposal = Proposal(brand_id=brand.id, portfolio_item_id=portfolio_item_id, message=message)
+        db.session.add(proposal)
+        db.session.commit()
+        flash(f'Propuesta enviada a {brand.name}')
+        # Aquí podrías agregar lógica para enviar un email real
+        return redirect(url_for('brands'))
+    return render_template('send_proposal.html', brand=brand, portfolio_items=portfolio_items)
+
+if __name__ == '__main__':
+    app.run(debug=True)
+<!DOCTYPE html>
+<html>
+<head>
+    <title>App de Propuestas de Contenido</title>
+</head>
+<body>
+    <h1>Bienvenido a tu app de propuestas</h1>
+    <nav>
+        <a href="{{ url_for('portfolio') }}">Mi Portafolio</a> |
+        <a href="{{ url_for('brands') }}">Marcas</a>
+    </nav>
+</body>
+</html>
+<!DOCTYPE html>
+<html>
+<head><title>Portafolio</title></head>
+<body>
+    <h1>Mi Portafolio</h1>
+    <a href="{{ url_for('add_portfolio') }}">Agregar nuevo</a>
+    <ul>
+        {% for item in items %}
+        <li>
+            <strong>{{ item.title }}</strong><br>
+            {{ item.description }}<br>
+            <a href="{{ item.link }}" target="_blank">{{ item.link }}</a>
+        </li>
+        {% else %}
+        <li>No tienes items en tu portafolio.</li>
+        {% endfor %}
+    </ul>
+    <a href="{{ url_for('index') }}">Volver</a>
+</body>
+</html>
+<!DOCTYPE html>
+<html>
+<head><title>Agregar Portafolio</title></head>
+<body>
+    <h1>Agregar nuevo item al portafolio</h1>
+    <form method="POST">
+        <label>Título:</label><br>
+        <input type="text" name="title" required><br>
+        <label>Descripción:</label><br>
+        <textarea name="description" required></textarea><br>
+        <label>Link (Instagram, YouTube, etc.):</label><br>
+        <input type="url" name="link"><br><br>
+        <button type="submit">Agregar</button>
+    </form>
+    <a href="{{ url_for('portfolio') }}">Volver</a>
+</body>
+</html>
+<!DOCTYPE html>
+<html>
+<head><title>Marcas</title></head>
+<body>
+    <h1>Marcas</h1>
+    <form method="GET">
+        <label>Filtrar por categoría:</label>
+        <select name="category" onchange="this.form.submit()">
+            <option value="">Todas</option>
+            {% for cat in categories %}
+            <option value="{{ cat[0] }}" {% if request.args.get('category') == cat[0] %}selected{% endif %}>{{ cat[0] }}</option>
+            {% endfor %}
+        </select>
+    </form>
+    <ul>
+        {% for brand in brands %}
+        <li>
+            <strong>{{ brand.name }}</strong> ({{ brand.category }}) - <a href="{{ url_for('send_proposal', brand_id=brand.id) }}">Enviar propuesta</a>
+        </li>
+        {% else %}
+        <li>No hay marcas en esta categoría.</li>
+        {% endfor %}
+    </ul>
+    <a href="{{ url_for('index') }}">Volver</a>
+</body>
+</html>
+<!DOCTYPE html>
+<html>
+<head><title>Enviar Propuesta a {{ brand.name }}</title></head>
+<body>
+    <h1>Enviar propuesta a {{ brand.name }}</h1>
+    <form method="POST">
+        <label>Selecciona item de portafolio:</label><br>
+        <select name="portfolio_item" required>
+            {% for item in portfolio_items %}
+            <option value="{{ item.id }}">{{ item.title }}</option>
+            {% endfor %}
+        </select><br><br>
+        <label>Mensaje personalizado:</label><br>
+        <textarea name="message" rows="6" required>Hola {{ brand.name }}, me encantaría colaborar con ustedes para crear contenido de calidad que beneficie a ambas partes. Aquí les comparto parte de mi trabajo.</textarea><br><br>
+        <button type="submit">Enviar propuesta</button>
+    </form>
+    <a href="{{ url_for('brands') }}">Volver</a>
+</body>
+</html>
+/* Add your styles here */
